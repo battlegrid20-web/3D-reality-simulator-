@@ -257,9 +257,15 @@ class AuthManager(private val appContext: Context) {
             Result.failure(e)
         } catch (e: GetCredentialException) {
             Log.w(TAG, "Google Sign-In credential error", e)
+            val raw = e.localizedMessage.orEmpty()
             val msg = when {
-                e is NoCredentialException -> "No Google account found on this device. Add one in Settings."
-                else -> e.localizedMessage ?: "Google Sign-In failed"
+                e is NoCredentialException -> "No Google account found on this device. Add one in Settings or continue as Guest."
+                raw.contains("28444", ignoreCase = true) ||
+                    raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                    raw.contains("10:", ignoreCase = true) ->
+                    "Google Sign-In setup incomplete (check SHA-1 & Google Auth provider). Continue as Guest."
+                raw.isNotBlank() -> "$raw — You can also continue as Guest."
+                else -> "Google Sign-In failed. Continue as Guest."
             }
             _authState.value = AuthUiState.Error(msg)
             Result.failure(e)

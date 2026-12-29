@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      build_aab:
+        description: 'Also build signed Release AAB (Google Play)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -54,25 +60,100 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Decode & validate fixed signing keystore from GitHub Secrets
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ ! -f "./debug.keystore" ]]; then
-            keytool -genkeypair -v \
-              -keystore ./debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-          fi
-          if [[ ! -f "./debug.keystore" ]] || [[ ! -s "./debug.keystore" ]]; then
-            echo "::error::Temporary debug keystore ./debug.keystore could not be verified."
+          MISSING=()
+          [[ -z "${ANDROID_KEYSTORE_BASE64:-}" ]] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [[ -z "${KEYSTORE_PASSWORD:-}" ]] && MISSING+=("KEYSTORE_PASSWORD")
+          [[ -z "${KEY_ALIAS:-}" ]] && MISSING+=("KEY_ALIAS")
+          [[ -z "${KEY_PASSWORD:-}" ]] && MISSING+=("KEY_PASSWORD")
+
+          if (( ${#MISSING[@]} > 0 )); then
+            echo "::error::Missing required GitHub Secrets for fixed signing: ${MISSING[*]}"
+            echo "Add them under Settings -> Secrets and variables -> Actions in this repository."
             exit 1
           fi
-          echo "Temporary debug keystore verified."
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/ci-signing.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+          if [[ ! -s "$KEYSTORE_PATH" ]]; then
+            echo "::error::Decoded keystore is empty. Verify ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          KEYTOOL_OUT="$(keytool -list -v \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -alias "$KEY_ALIAS" 2>&1)" || {
+            echo "::error::Failed to open keystore with the provided KEYSTORE_PASSWORD / KEY_ALIAS."
+            exit 1
+          }
+
+          SHA1="$(printf '%s\n' "$KEYTOOL_OUT" | awk '/SHA1:/ {print $2; exit}')"
+          SHA256="$(printf '%s\n' "$KEYTOOL_OUT" | awk '/SHA256:/ {print $2; exit}')"
+
+          echo "Fixed keystore verified: $(stat -c%s "$KEYSTORE_PATH") bytes"
+          echo "Alias: $KEY_ALIAS"
+          echo "SHA-1: ${SHA1:-<unavailable>}"
+          echo "SHA-256: ${SHA256:-<unavailable>}"
+          echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha1=${SHA1:-}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256:-}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Signing Keystore Fingerprints (add to Firebase Console)"
+            echo ""
+            echo "- **Package:** \`com.aistudio.strikecam3d.vkqmrp\`"
+            echo "- **Alias:** \`$KEY_ALIAS\`"
+            echo "- **SHA-1:** \`${SHA1:-unavailable}\`"
+            echo "- **SHA-256:** \`${SHA256:-unavailable}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare app/google-services.json from GitHub Secret (if provided)
+        id: google_services
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          GS_PATH="app/google-services.json"
+          if [[ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > "$GS_PATH"
+            echo "decoded_from_secret=true" >> "$GITHUB_OUTPUT"
+            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 ($(stat -c%s "$GS_PATH") bytes)."
+          elif [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > "$GS_PATH"
+            echo "decoded_from_secret=true" >> "$GITHUB_OUTPUT"
+            echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON ($(stat -c%s "$GS_PATH") bytes)."
+          elif [[ -f "$GS_PATH" ]] && [[ -s "$GS_PATH" ]]; then
+            echo "decoded_from_secret=false" >> "$GITHUB_OUTPUT"
+            echo "Using existing app/google-services.json from repository."
+          else
+            echo "decoded_from_secret=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::app/google-services.json not found and no GOOGLE_SERVICES_JSON_BASE64/GOOGLE_SERVICES_JSON secret set. Build will succeed, and the app will run in Guest mode until Google Services config is added."
+          fi
+
+          if [[ -f "$GS_PATH" ]]; then
+            python3 - <<'PYEOF'
+          import json
+          p = "app/google-services.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          pid = data.get("project_info", {}).get("project_id", "")
+          pkgs = [c.get("client_info", {}).get("android_client_info", {}).get("package_name", "") for c in data.get("client", [])]
+          print(f"Verified google-services.json: project_id={pid}, packages={pkgs}")
+          if "com.aistudio.strikecam3d.vkqmrp" not in pkgs:
+              print("::warning::Package com.aistudio.strikecam3d.vkqmrp not found in app/google-services.json!")
+          PYEOF
+          fi
 
       - name: Prepare Android SDK licenses & API 37
         run: |
@@ -96,13 +177,21 @@ jobs:
             fi
           fi
 
-      - name: Build debug APK
+      - name: Build signed debug APK
         env:
           GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           LOG_FILE="${RUNNER_TEMP}/gradle-build.log"
           if ! gradle :app:assembleDebug \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
             --stacktrace \
             --no-daemon \
             --no-configuration-cache \
@@ -118,21 +207,80 @@ jobs:
             exit 1
           fi
 
-      - name: Verify debug APK output
+      - name: Verify APK signature matches fixed keystore
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_SHA1: ${{ steps.keystore.outputs.sha1 }}
         run: |
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [[ ! -f "$APK_PATH" ]] || [[ ! -s "$APK_PATH" ]] || [[ "$APK_PATH" != *.apk ]]; then
+          if [[ ! -f "$APK_PATH" ]] || [[ ! -s "$APK_PATH" ]]; then
             echo "::error::Expected non-empty APK not found at $APK_PATH"
-            if [[ -d "app/build/outputs/apk" ]]; then
-              echo "Discovered files under app/build/outputs/apk:"
-              find app/build/outputs/apk -maxdepth 4 -print
-            else
-              echo "Directory app/build/outputs/apk does not exist."
-            fi
             exit 1
           fi
-          echo "Verified debug APK: $APK_PATH ($(stat -c%s "$APK_PATH") bytes)"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER=""
+          if [[ -n "$SDK_ROOT" ]] && [[ -d "$SDK_ROOT/build-tools" ]]; then
+            APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
+          fi
+
+          if [[ -n "$APKSIGNER" ]]; then
+            CERT_OUT="$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>&1 || true)"
+            ACTUAL_SHA1="$(printf '%s\n' "$CERT_OUT" | awk '/SHA-1 digest:/ {print toupper($NF); exit}')"
+            EXPECTED_CLEAN="$(printf '%s' "$EXPECTED_SHA1" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+
+            if [[ -z "$ACTUAL_SHA1" ]] || [[ "$ACTUAL_SHA1" != "$EXPECTED_CLEAN" ]]; then
+              echo "APK not yet signed with fixed keystore; signing with apksigner..."
+              "$APKSIGNER" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-pass "env:KEYSTORE_PASSWORD" \
+                --ks-key-alias "$KEY_ALIAS" \
+                --key-pass "env:KEY_PASSWORD" \
+                "$APK_PATH"
+              CERT_OUT="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+              ACTUAL_SHA1="$(printf '%s\n' "$CERT_OUT" | awk '/SHA-1 digest:/ {print toupper($NF); exit}')"
+            fi
+            echo "Verified APK signature SHA-1 (hex): $ACTUAL_SHA1"
+          else
+            echo "::warning::apksigner not found; relying on Gradle injected signing."
+          fi
+
+          echo "Verified signed debug APK: $APK_PATH ($(stat -c%s "$APK_PATH") bytes)"
+
+      - name: Build signed release AAB (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_aab == true }}
+        env:
+          GRADLE_OPTS: "-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gradle :app:bundleRelease \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+            --stacktrace \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            --console=plain \
+            -Dorg.gradle.parallel=false \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
+          AAB_PATH="app/build/outputs/bundle/release/app-release.aab"
+          if [[ ! -f "$AAB_PATH" ]] || [[ ! -s "$AAB_PATH" ]]; then
+            echo "::error::Expected non-empty AAB not found at $AAB_PATH"
+            exit 1
+          fi
+          echo "Verified signed release AAB: $AAB_PATH ($(stat -c%s "$AAB_PATH") bytes)"
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
@@ -141,22 +289,22 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload release AAB artifact (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_aab == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
       - name: Prepare APK release asset
         id: prepare_apk
         run: |
           set -euo pipefail
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
-          if [[ ! -f "$SRC_APK" ]] || [[ ! -s "$SRC_APK" ]]; then
-            echo "::error::Source APK missing or empty: $SRC_APK"
-            exit 1
-          fi
           RELEASE_DIR="$(mktemp -d "${RUNNER_TEMP}/release-apk.XXXXXX")"
           DEST_APK="${RELEASE_DIR}/app-debug.apk"
           cp -f "$SRC_APK" "$DEST_APK"
-          if [[ ! -f "$DEST_APK" ]] || [[ ! -s "$DEST_APK" ]]; then
-            echo "::error::Prepared release APK missing or empty: $DEST_APK"
-            exit 1
-          fi
           echo "apk_path=$DEST_APK" >> "$GITHUB_OUTPUT"
           echo "Prepared release asset at $DEST_APK"
 
@@ -167,16 +315,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh --version
           APK_ASSET="${{ steps.prepare_apk.outputs.apk_path }}"
-          if [[ ! -f "$APK_ASSET" ]] || [[ ! -s "$APK_ASSET" ]] || [[ "$(basename "$APK_ASSET")" != "app-debug.apk" ]]; then
-            echo "::error::Release APK asset is invalid or missing: ${APK_ASSET:-<empty>}"
-            exit 1
-          fi
           TAG_NAME="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
           RELEASE_TITLE="Debug APK Build #${{ github.run_number }}"
           RELEASE_NOTES=$(cat <<EOF
-          Automatically built test debug APK signed with a temporary debug keystore.
+          Automatically built APK signed with the fixed repository signing keystore.
 
           - Run Number: ${{ github.run_number }}
           - Run Attempt: ${{ github.run_attempt }}
@@ -189,6 +332,14 @@ jobs:
             --notes "$RELEASE_NOTES" \
             --latest
 
+      - name: Clean up decoded secret files
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/ci-signing.jks"
+          if [[ "${{ steps.google_services.outputs.decoded_from_secret }}" == "true" ]]; then
+            rm -f "app/google-services.json"
+          fi
+
       - name: Report APK download result
         if: always()
         env:
@@ -200,10 +351,6 @@ jobs:
           DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
           if [[ "${{ steps.publish_release.outcome }}" == "success" ]]; then
             gh release view "$TAG_NAME" --json tagName,name,url,assets
-            echo "Release Tag: $TAG_NAME"
-            echo "Release Title: $RELEASE_TITLE"
-            echo "Direct APK URL: $DIRECT_URL"
-            echo "Asset Filename: app-debug.apk"
             {
               echo "### DIRECT APK DOWNLOAD"
               echo ""
@@ -215,11 +362,10 @@ jobs:
               echo "- **Backup Artifact:** \`app-debug-apk\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::Publishing to GitHub Releases did not succeed. The release download link is not available for this run. The workflow artifact 'app-debug-apk' remains available if the upload step succeeded."
+            echo "::warning::Publishing to GitHub Releases did not succeed. Download the backup artifact 'app-debug-apk' from this workflow run instead."
             {
               echo "### GitHub Release Publish Warning"
               echo ""
-              echo "The GitHub Release could not be published in this run, so the direct release download link is not currently available."
               echo "Download the backup artifact **\`app-debug-apk\`** from this workflow run instead."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
