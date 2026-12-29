@@ -9,7 +9,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ads.findActivity
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -56,7 +55,12 @@ class AuthManager(private val appContext: Context) {
     val identityManager = PlayerIdentityManager(appContext)
     private val credentialManager: CredentialManager = CredentialManager.create(appContext)
     private val webClientId: String by lazy {
-        appContext.getString(R.string.default_web_client_id)
+        val resId = appContext.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            appContext.packageName
+        )
+        if (resId != 0) appContext.getString(resId).trim() else ""
     }
 
     private fun initialAuthState(): AuthUiState {
@@ -156,7 +160,7 @@ class AuthManager(private val appContext: Context) {
      * Quietly stays SignedOut if no saved credential is available.
      */
     suspend fun trySilentSignIn(activityContext: Context) {
-        if (auth.currentUser != null) return
+        if (auth.currentUser != null || webClientId.isBlank()) return
         val activity = activityContext.findActivity() ?: return
         try {
             val googleIdOption = GetGoogleIdOption.Builder()
@@ -193,6 +197,11 @@ class AuthManager(private val appContext: Context) {
     suspend fun signInWithGoogle(activityContext: Context): Result<AuthUserSnapshot> {
         val activity = activityContext.findActivity()
             ?: return Result.failure(IllegalStateException("Activity context unavailable for Google Sign-In"))
+        if (webClientId.isBlank()) {
+            val err = IllegalStateException("Google Sign-In is not configured in this build. Continue as Guest or add app/google-services.json.")
+            _authState.value = AuthUiState.Error(err.message ?: "Sign-in unavailable")
+            return Result.failure(err)
+        }
         _authState.value = AuthUiState.Loading
         return try {
             val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
