@@ -3,6 +3,7 @@ package com.example.firebase
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -26,6 +27,24 @@ object FirestoreProvider {
     @Volatile
     private var cachedDb: FirebaseFirestore? = null
 
+    fun isConfigured(context: Context): Boolean {
+        return try {
+            FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun dbOrNull(context: Context): FirebaseFirestore? {
+        if (!isConfigured(context)) return null
+        return try {
+            db(context)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cloud database unavailable in this build", t)
+            null
+        }
+    }
+
     fun db(context: Context): FirebaseFirestore {
         return cachedDb ?: synchronized(this) {
             cachedDb ?: run {
@@ -34,6 +53,15 @@ object FirestoreProvider {
                 Log.d(TAG, "Initializing Firestore for database: $dbId")
                 FirebaseFirestore.getInstance(dbId).also { cachedDb = it }
             }
+        }
+    }
+
+    fun authOrNull(context: Context): FirebaseAuth? {
+        return try {
+            if (!isConfigured(context)) return null
+            FirebaseAuth.getInstance()
+        } catch (_: Throwable) {
+            null
         }
     }
 

@@ -101,8 +101,13 @@ object UnityAdsManager {
         }
         initRequested = true
         val appContext = context.applicationContext
-        Thread {
+        mainHandler.postDelayed({
             try {
+                if (UnityAds.isInitialized) {
+                    _isInitialized.value = true
+                    preloadPlacements()
+                    return@postDelayed
+                }
                 UnityAds.initialize(
                     appContext,
                     GAME_ID,
@@ -130,12 +135,10 @@ object UnityAdsManager {
                 )
             } catch (t: Throwable) {
                 Log.w(TAG, "Unity Ads init exception", t)
-                mainHandler.post {
-                    initRequested = false
-                    _isInitialized.value = false
-                }
+                initRequested = false
+                _isInitialized.value = false
             }
-        }.start()
+        }, 600L)
     }
 
     private fun preloadPlacements() {

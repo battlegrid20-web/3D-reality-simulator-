@@ -34,9 +34,9 @@ class PlayerIdentityManager(private val appContext: Context) {
 
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val db = FirestoreProvider.db(appContext)
-    private val playerIdsCol = db.collection("player_ids")
-    private val usersCol = db.collection("users")
+    private val db get() = FirestoreProvider.dbOrNull(appContext)
+    private val playerIdsCol get() = db?.collection("player_ids")
+    private val usersCol get() = db?.collection("users")
 
     fun getOrCreateLocalGuest(): LocalGuestIdentity {
         var uid = prefs.getString(KEY_GUEST_UID, null).orEmpty()
@@ -77,9 +77,18 @@ class PlayerIdentityManager(private val appContext: Context) {
         preferredShortId: String = ""
     ): Result<String> {
         val path = "users/$uid"
+        val fsDb = db
+        val users = usersCol
+        val ids = playerIdsCol
+        if (fsDb == null || users == null || ids == null) {
+            return Result.success(
+                normalizeShortId(preferredShortId).takeIf { it.matches(SHORT_ID_REGEX) }
+                    ?: getOrCreateLocalGuest().shortPlayerUid
+            )
+        }
         return try {
             // Check if the user profile already owns a shortPlayerUid
-            val userDoc = usersCol.document(uid).get().await()
+            val userDoc = users.document(uid).get().await()
             val existingShort = (userDoc.getString("shortPlayerUid")).orEmpty()
             if (existingShort.matches(SHORT_ID_REGEX)) {
                 prefs.edit().putString(KEY_GUEST_SHORT_ID, existingShort).apply()
@@ -96,8 +105,8 @@ class PlayerIdentityManager(private val appContext: Context) {
 
             var claimed: String? = null
             for (candidate in candidates) {
-                val idRef = playerIdsCol.document(candidate)
-                val success = db.runTransaction { tx ->
+                val idRef = ids.document(candidate)
+                val success = fsDb.runTransaction { tx ->
                     val snap = tx.get(idRef)
                     if (!snap.exists()) {
                         tx.set(
@@ -127,7 +136,7 @@ class PlayerIdentityManager(private val appContext: Context) {
             )
 
             // Persist shortPlayerUid onto the user profile document
-            usersCol.document(uid).set(
+            users.document(uid).set(
                 mapOf(
                     "uid" to uid,
                     "shortPlayerUid" to finalId,
@@ -183,9 +192,10 @@ class PlayerIdentityManager(private val appContext: Context) {
 
     suspend fun loadFriends(ownerUid: String, isLocalGuest: Boolean): List<FriendRecord> {
         val local = loadLocalFriends()
-        if (isLocalGuest || ownerUid.isBlank()) return local
+        val users = usersCol
+        if (isLocalGuest || ownerUid.isBlank() || users == null) return local
         return try {
-            val snap = usersCol.document(ownerUid).collection("friends").get().await()
+            val snap = users.document(ownerUid).collection("friends").get().await()
             val cloud = snap.documents.map { d ->
                 FriendRecord(
                     uid = d.getString("friendUid") ?: d.id,
@@ -209,11 +219,12 @@ class PlayerIdentityManager(private val appContext: Context) {
 
     suspend fun migrateLocalFriendsToCloud(ownerUid: String) {
         val local = loadLocalFriends()
+        val users = usersCol ?: return
         if (local.isEmpty()) return
         local.forEach { f ->
             if (f.uid.isNotBlank() && f.uid != ownerUid) {
                 runCatching {
-                    usersCol.document(ownerUid).collection("friends").document(f.uid).set(
+                    users.document(ownerUid).collection("friends").document(f.uid).set(
                         mapOf(
                             "friendUid" to f.uid,
                             "shortPlayerUid" to f.shortPlayerUid,
@@ -259,8 +270,25 @@ class PlayerIdentityManager(private val appContext: Context) {
             return Result.success(record)
         }
 
+        val ids = playerIdsCol
+        val users = usersCol
+        if (ids == null || users == null) {
+            val existing = loadLocalFriends()
+            if (existing.any { it.shortPlayerUid == normalized }) {
+                return Result.failure(IllegalArgumentException("$normalized is already in your friends list"))
+            }
+            val record = FriendRecord(
+                uid = "pending_$normalized",
+                shortPlayerUid = normalized,
+                displayName = "Player_${normalized.takeLast(4)}",
+                isGuest = false,
+                addedAtMs = System.currentTimeMillis()
+            )
+            saveLocalFriends(existing + record)
+            return Result.success(record)
+        }
         return try {
-            val lookup = playerIdsCol.document(normalized).get().await()
+            val lookup = ids.document(normalized).get().await()
             if (!lookup.exists()) {
                 return Result.failure(IllegalArgumentException("Player $normalized not found"))
             }
@@ -272,7 +300,7 @@ class PlayerIdentityManager(private val appContext: Context) {
             val friendIsGuest = lookup.getBoolean("isGuest") ?: false
             val nowMs = System.currentTimeMillis()
 
-            usersCol.document(ownerUid).collection("friends").document(friendUid).set(
+            users.document(ownerUid).collection("friends").document(friendUid).set(
                 mapOf(
                     "friendUid" to friendUid,
                     "shortPlayerUid" to normalized,
@@ -305,9 +333,10 @@ class PlayerIdentityManager(private val appContext: Context) {
     suspend fun removeFriend(ownerUid: String, friend: FriendRecord, isLocalGuest: Boolean) {
         val next = loadLocalFriends().filterNot { it.shortPlayerUid == friend.shortPlayerUid }
         saveLocalFriends(next)
-        if (!isLocalGuest && ownerUid.isNotBlank() && friend.uid.isNotBlank() && !friend.uid.startsWith("pending_")) {
+        val users = usersCol
+        if (users != null && !isLocalGuest && ownerUid.isNotBlank() && friend.uid.isNotBlank() && !friend.uid.startsWith("pending_")) {
             runCatching {
-                usersCol.document(ownerUid).collection("friends").document(friend.uid).delete().await()
+                users.document(ownerUid).collection("friends").document(friend.uid).delete().await()
             }.onFailure {
                 if (it is CancellationException) throw it
                 handleFirestoreError(it, OperationType.DELETE, "users/$ownerUid/friends/${friend.uid}")

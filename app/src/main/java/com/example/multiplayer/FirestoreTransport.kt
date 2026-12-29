@@ -23,8 +23,9 @@ import kotlin.random.Random
 class FirestoreTransport(context: Context) : MultiplayerTransport {
     override val backendName: String = "Cloud Sync (Standard)"
 
-    private val db = FirestoreProvider.db(context)
-    private val roomsCol = db.collection("rooms")
+    private val appContext = context.applicationContext
+    private val db get() = FirestoreProvider.dbOrNull(appContext)
+    private val roomsCol get() = db?.collection("rooms")
 
     private var lastPushMs = 0L
     private val writeThrottleMs = 70L
@@ -46,6 +47,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         skinId: String,
         attachments: List<String>
     ): Result<MultiplayerRoom> {
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
         val code = generateRoomCode()
         val path = "rooms/$code"
         return try {
@@ -61,7 +63,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            roomsCol.document(code).set(roomPayload).await()
+            rooms.document(code).set(roomPayload).await()
 
             val playerPayload = buildPlayerMap(
                 RoomPlayerState(
@@ -77,7 +79,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
                     attachments = attachments.take(5)
                 )
             )
-            roomsCol.document(code).collection("players").document(hostUid).set(playerPayload).await()
+            rooms.document(code).collection("players").document(hostUid).set(playerPayload).await()
 
             Result.success(
                 MultiplayerRoom(
@@ -111,9 +113,10 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         if (!code.matches(Regex("^[A-Z0-9]{6}$"))) {
             return Result.failure(IllegalArgumentException("Enter a valid 6-character room code"))
         }
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
         val path = "rooms/$code"
         return try {
-            val roomRef = roomsCol.document(code)
+            val roomRef = rooms.document(code)
             val snap = roomRef.get().await()
             if (!snap.exists()) {
                 return Result.failure(IllegalStateException("Room $code not found"))
@@ -183,9 +186,10 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override suspend fun leaveRoom(roomCode: String, playerUid: String): Result<Unit> {
+        val rooms = roomsCol ?: return Result.success(Unit)
         val code = roomCode.trim().uppercase()
         return try {
-            val roomRef = roomsCol.document(code)
+            val roomRef = rooms.document(code)
             val snap = roomRef.get().await()
             if (!snap.exists()) return Result.success(Unit)
             val room = snap.toRoom()
@@ -213,8 +217,9 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override suspend fun setReady(roomCode: String, playerUid: String, ready: Boolean): Result<Unit> {
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
         return try {
-            roomsCol.document(roomCode).collection("players").document(playerUid)
+            rooms.document(roomCode).collection("players").document(playerUid)
                 .update(
                     mapOf(
                         "ready" to ready,
@@ -235,8 +240,9 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         status: String,
         incrementRound: Boolean
     ): Result<Unit> {
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
         return try {
-            val roomRef = roomsCol.document(roomCode)
+            val roomRef = rooms.document(roomCode)
             val payload = hashMapOf<String, Any>(
                 "status" to status,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -265,9 +271,10 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         if (!forceImmediate && now - lastPushMs < writeThrottleMs) {
             return Result.success(Unit)
         }
+        val rooms = roomsCol ?: return Result.success(Unit)
         lastPushMs = now
         return try {
-            roomsCol.document(roomCode)
+            rooms.document(roomCode)
                 .collection("players")
                 .document(state.uid)
                 .set(buildPlayerMap(state))
@@ -311,12 +318,14 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         hitDirDeg: Float,
         weaponId: String
     ): Result<DamageApplyResult> {
+        val fsDb = db ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Online rooms unavailable in this build"))
         val clampedDmg = damage.coerceIn(1, 200)
         val now = System.currentTimeMillis()
-        val targetRef = roomsCol.document(roomCode).collection("players").document(target.uid)
+        val targetRef = rooms.document(roomCode).collection("players").document(target.uid)
         return try {
             // Atomic transaction prevents concurrent hits from overwriting HP decrements
-            val txResult = db.runTransaction { tx ->
+            val txResult = fsDb.runTransaction { tx ->
                 val snap = tx.get(targetRef)
                 val maxHp = ((snap.data?.get("maxHp") as? Number)?.toInt() ?: target.maxHp).coerceIn(50, 200)
                 val curHp = ((snap.data?.get("hp") as? Number)?.toInt() ?: target.hp).coerceIn(0, maxHp)
@@ -341,7 +350,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
             }.await()
 
             // Dedicated real-time hit record so target device reacts instantly
-            val hitRef = roomsCol.document(roomCode).collection("hits").add(
+            val hitRef = rooms.document(roomCode).collection("hits").add(
                 mapOf(
                     "memberUids" to target.memberUids.take(8),
                     "attackerUid" to attackerUid,
@@ -381,6 +390,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
         memberUids: List<String>,
         event: RoomCombatEvent
     ): Result<Unit> {
+        val rooms = roomsCol ?: return Result.success(Unit)
         return try {
             val payload = hashMapOf<String, Any>(
                 "memberUids" to memberUids.take(8),
@@ -393,7 +403,7 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
                 "hitZone" to event.hitZone,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            roomsCol.document(roomCode).collection("events_feed").add(payload).await()
+            rooms.document(roomCode).collection("events_feed").add(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -404,7 +414,13 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override fun observeRoom(roomCode: String): Flow<MultiplayerRoom?> = callbackFlow {
-        val reg = roomsCol.document(roomCode).addSnapshotListener { snap, err ->
+        val rooms = roomsCol
+        if (rooms == null) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val reg = rooms.document(roomCode).addSnapshotListener { snap, err ->
             if (err != null) {
                 handleFirestoreError(err, OperationType.GET, "rooms/$roomCode")
                 close(err)
@@ -419,7 +435,13 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override fun observePlayers(roomCode: String, uid: String): Flow<List<RoomPlayerState>> = callbackFlow {
-        val reg = roomsCol.document(roomCode)
+        val rooms = roomsCol
+        if (rooms == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = rooms.document(roomCode)
             .collection("players")
             .whereArrayContains("memberUids", uid)
             .addSnapshotListener { snap, err ->
@@ -442,7 +464,13 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override fun observeHits(roomCode: String, uid: String): Flow<List<RoomHitRecord>> = callbackFlow {
-        val reg = roomsCol.document(roomCode)
+        val rooms = roomsCol
+        if (rooms == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = rooms.document(roomCode)
             .collection("hits")
             .whereArrayContains("memberUids", uid)
             .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -474,7 +502,13 @@ class FirestoreTransport(context: Context) : MultiplayerTransport {
     }
 
     override fun observeCombatFeed(roomCode: String, uid: String): Flow<List<RoomCombatEvent>> = callbackFlow {
-        val reg = roomsCol.document(roomCode)
+        val rooms = roomsCol
+        if (rooms == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = rooms.document(roomCode)
             .collection("events_feed")
             .whereArrayContains("memberUids", uid)
             .orderBy("createdAt", Query.Direction.DESCENDING)

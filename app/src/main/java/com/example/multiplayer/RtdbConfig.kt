@@ -35,9 +35,12 @@ object RtdbConfig {
         return null
     }
 
-    fun isConfigured(context: Context): Boolean = resolveDatabaseUrl(context) != null
+    fun isConfigured(context: Context): Boolean =
+        com.example.firebase.FirestoreProvider.isConfigured(context) &&
+            resolveDatabaseUrl(context) != null
 
     fun databaseOrNull(context: Context): FirebaseDatabase? {
+        if (!com.example.firebase.FirestoreProvider.isConfigured(context)) return null
         val url = resolveDatabaseUrl(context) ?: return null
         cachedDb?.let { return it }
         return synchronized(this) {

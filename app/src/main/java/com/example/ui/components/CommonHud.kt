@@ -646,8 +646,8 @@ fun AdBannerStrip(
 
         var bannerLoaded by remember(bannerWidthDp, bannerHeightDp) { mutableStateOf(false) }
 
-        val bannerView = remember(activity, isPreview, bannerWidthDp, bannerHeightDp) {
-            if (isPreview || activity == null) {
+        val bannerView = remember(activity, isPreview, adsInitialized, bannerWidthDp, bannerHeightDp) {
+            if (isPreview || activity == null || !adsInitialized || activity.isFinishing || activity.isDestroyed) {
                 null
             } else {
                 runCatching {
@@ -663,7 +663,7 @@ fun AdBannerStrip(
                         listener = object : BannerView.IListener {
                             override fun onBannerLoaded(bannerAdView: BannerView?) {
                                 UnityAdsManager.onBannerLoadSucceeded()
-                                bannerLoaded = true
+                                activity.runOnUiThread { bannerLoaded = true }
                             }
 
                             override fun onBannerShown(bannerAdView: BannerView?) = Unit
@@ -681,14 +681,16 @@ fun AdBannerStrip(
                                     "UnityAdsBanner",
                                     "Banner (${bannerWidthDp}x$bannerHeightDp) unavailable: ${errorInfo?.errorCode} ${errorInfo?.errorMessage}"
                                 )
-                                bannerLoaded = false
                                 UnityAdsManager.onBannerLoadFailed(
                                     wasLeaderboard = useLeaderboard && !forceStandardBanner,
                                     isNoFill = isNoFill
                                 )
-                                if (useLeaderboard && !forceStandardBanner && !isNoFill) {
-                                    // Switch size only on non-NO_FILL errors so we don't double-fire NO_FILL requests
-                                    forceStandardBanner = true
+                                activity.runOnUiThread {
+                                    bannerLoaded = false
+                                    if (useLeaderboard && !forceStandardBanner && !isNoFill) {
+                                        // Switch size only on non-NO_FILL errors so we don't double-fire NO_FILL requests
+                                        forceStandardBanner = true
+                                    }
                                 }
                             }
 

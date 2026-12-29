@@ -55,13 +55,19 @@ data class ActiveRoomSummary(
 
 class EventsAndAdminRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val db = FirestoreProvider.db(context)
-    private val eventsCol = db.collection("events")
-    private val configDoc = db.collection("config").document("live_event")
-    private val roomsCol = db.collection("rooms")
+    private val db get() = FirestoreProvider.dbOrNull(appContext)
+    private val eventsCol get() = db?.collection("events")
+    private val configDoc get() = db?.collection("config")?.document("live_event")
+    private val roomsCol get() = db?.collection("rooms")
 
     fun observeActiveEvents(): Flow<List<LiveEventModel>> = callbackFlow {
-        val reg = eventsCol
+        val events = eventsCol
+        if (events == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = events
             .whereEqualTo("active", true)
             .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snap, err ->
                 if (err != null) {
@@ -85,7 +91,13 @@ class EventsAndAdminRepository(context: Context) {
     }
 
     fun observeAllEventsForAdmin(): Flow<List<LiveEventModel>> = callbackFlow {
-        val reg = eventsCol
+        val events = eventsCol
+        if (events == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = events
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     handleFirestoreError(err, OperationType.LIST, "events(admin)")
@@ -104,7 +116,13 @@ class EventsAndAdminRepository(context: Context) {
     }
 
     fun observeEventLeaderboard(eventId: String): Flow<List<EventLeaderboardEntry>> = callbackFlow {
-        val reg = eventsCol.document(eventId)
+        val events = eventsCol
+        if (events == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = events.document(eventId)
             .collection("leaderboard")
             .orderBy("score", Query.Direction.DESCENDING)
             .limit(50)
@@ -141,9 +159,10 @@ class EventsAndAdminRepository(context: Context) {
         weaponName: String
     ): Result<Unit> {
         if (eventId.isBlank() || uid.isBlank()) return Result.success(Unit)
+        val events = eventsCol ?: return Result.success(Unit)
         val path = "events/$eventId/leaderboard/$uid"
         return try {
-            val docRef = eventsCol.document(eventId).collection("leaderboard").document(uid)
+            val docRef = events.document(eventId).collection("leaderboard").document(uid)
             val snap = docRef.get().await()
             val prevScore = (snap.data?.get("score") as? Number)?.toInt() ?: 0
             val prevKills = (snap.data?.get("kills") as? Number)?.toInt() ?: 0
@@ -180,10 +199,11 @@ class EventsAndAdminRepository(context: Context) {
 
     // --- Admin Actions (Strictly Protected by Firestore Rules) ---
     suspend fun saveEvent(event: LiveEventModel, makeFeatured: Boolean): Result<String> {
-        val docId = event.id.ifBlank { eventsCol.document().id }
+        val events = eventsCol ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
+        val docId = event.id.ifBlank { events.document().id }
         val path = "events/$docId"
         return try {
-            val docRef = eventsCol.document(docId)
+            val docRef = events.document(docId)
             val existingSnap = docRef.get().await()
             val safePayload = hashMapOf<String, Any>(
                 "title" to event.title.trim().take(80).ifBlank { "StrikeCam Event" },
@@ -206,13 +226,13 @@ class EventsAndAdminRepository(context: Context) {
                 docRef.set(safePayload).await()
             }
             if (makeFeatured) {
-                configDoc.set(
+                configDoc?.set(
                     mapOf(
                         "activeEventId" to docId,
                         "headline" to event.title.trim().take(120),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )?.await()
             }
             Result.success(docId)
         } catch (e: CancellationException) {
@@ -224,8 +244,9 @@ class EventsAndAdminRepository(context: Context) {
     }
 
     suspend fun toggleEventActive(eventId: String, active: Boolean): Result<Unit> {
+        val events = eventsCol ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
         return try {
-            eventsCol.document(eventId).update(
+            events.document(eventId).update(
                 mapOf(
                     "active" to active,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -241,8 +262,9 @@ class EventsAndAdminRepository(context: Context) {
     }
 
     suspend fun deleteEvent(eventId: String): Result<Unit> {
+        val events = eventsCol ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
         return try {
-            eventsCol.document(eventId).delete().await()
+            events.document(eventId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -253,9 +275,11 @@ class EventsAndAdminRepository(context: Context) {
     }
 
     suspend fun resetEventLeaderboard(eventId: String): Result<Int> {
+        val fsDb = db ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
+        val events = eventsCol ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
         return try {
-            val snap = eventsCol.document(eventId).collection("leaderboard").limit(100).get().await()
-            val batch = db.batch()
+            val snap = events.document(eventId).collection("leaderboard").limit(100).get().await()
+            val batch = fsDb.batch()
             snap.documents.forEach { batch.delete(it.reference) }
             batch.commit().await()
             Result.success(snap.size())
@@ -292,8 +316,9 @@ class EventsAndAdminRepository(context: Context) {
                 Result.failure(e)
             }
         }
+        val rooms = roomsCol ?: return Result.success(emptyList())
         return try {
-            val snap = roomsCol.limit(50).get().await()
+            val snap = rooms.limit(50).get().await()
             val list = snap.documents.map { doc ->
                 val d = doc.data.orEmpty()
                 val members = (d["memberUids"] as? List<*>)?.size ?: 0
@@ -327,8 +352,9 @@ class EventsAndAdminRepository(context: Context) {
                 Result.failure(e)
             }
         }
+        val rooms = roomsCol ?: return Result.failure(IllegalStateException("Cloud service unavailable"))
         return try {
-            roomsCol.document(roomCode).delete().await()
+            rooms.document(roomCode).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

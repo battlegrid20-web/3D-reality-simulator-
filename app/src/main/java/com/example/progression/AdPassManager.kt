@@ -116,8 +116,9 @@ class AdPassManager(context: Context) {
         val local = loadLocal()
         if (uid.isNullOrBlank()) return local
         val path = "users/$uid/adPass/$AD_PASS_DOC_ID"
+        val db = FirestoreProvider.dbOrNull(appContext) ?: return local
         return try {
-            val snap = FirestoreProvider.db(appContext)
+            val snap = db
                 .collection("users").document(uid)
                 .collection("adPass").document(AD_PASS_DOC_ID)
                 .get().await()
@@ -214,7 +215,8 @@ class AdPassManager(context: Context) {
                 "lastAdWatchedAtMs" to state.lastAdWatchedAtMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            FirestoreProvider.db(appContext)
+            val db = FirestoreProvider.dbOrNull(appContext) ?: return
+            db
                 .collection("users").document(uid)
                 .collection("adPass").document(AD_PASS_DOC_ID)
                 .set(payload)

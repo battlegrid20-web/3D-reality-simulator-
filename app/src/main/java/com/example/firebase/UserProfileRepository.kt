@@ -30,13 +30,14 @@ data class CloudUserProfile(
 )
 
 class UserProfileRepository(context: Context) {
-    private val db = FirestoreProvider.db(context)
-    private val usersCol = db.collection("users")
+    private val appContext = context.applicationContext
+    private val usersCol get() = FirestoreProvider.dbOrNull(appContext)?.collection("users")
 
     suspend fun loadProfile(uid: String): Result<CloudUserProfile?> {
+        val users = usersCol ?: return Result.success(null)
         val path = "users/$uid"
         return try {
-            val snap = usersCol.document(uid).get().await()
+            val snap = users.document(uid).get().await()
             if (!snap.exists()) return Result.success(null)
             Result.success(snap.toCloudProfile(uid))
         } catch (e: CancellationException) {
@@ -66,9 +67,10 @@ class UserProfileRepository(context: Context) {
         shortPlayerUid: String = "",
         isGuest: Boolean = false
     ): Result<Unit> {
+        val users = usersCol ?: return Result.success(Unit)
         val path = "users/$uid"
         return try {
-            val docRef = usersCol.document(uid)
+            val docRef = users.document(uid)
             val exists = docRef.get().await().exists()
             val safeName = displayName.trim().ifBlank { "Operator" }.take(40)
             val payload = hashMapOf<String, Any>(
@@ -129,6 +131,7 @@ class UserProfileRepository(context: Context) {
         hapticsEnabled: Boolean,
         graphicsQuality: String
     ): Result<Unit> {
+        val users = usersCol ?: return Result.success(Unit)
         val path = "users/$uid"
         return try {
             val payload = mapOf<String, Any>(
@@ -152,7 +155,7 @@ class UserProfileRepository(context: Context) {
                 "graphicsQuality" to graphicsQuality.take(16),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            usersCol.document(uid).set(payload, SetOptions.merge()).await()
+            users.document(uid).set(payload, SetOptions.merge()).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
