@@ -1,0 +1,477 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isNotAnonymous() {
+      return !('firebase' in request.auth.token) ||
+        !('sign_in_provider' in request.auth.token.firebase) ||
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isNotAnonymous() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email == 'abhinavrai009566@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isStringBetween(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumberBetween(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isRoomMember(roomCode) {
+      let room = get(/databases/$(database)/documents/rooms/$(roomCode));
+      return isSignedIn() && room != null && (request.auth.uid in room.data.memberUids);
+    }
+
+    function isRoomHost(roomCode) {
+      let room = get(/databases/$(database)/documents/rooms/$(roomCode));
+      return isSignedIn() && room != null && room.data.hostUid == request.auth.uid;
+    }
+
+    function isValidAttachmentsList(list) {
+      return list is list && list.size() <= 5;
+    }
+
+    function isValidMemberList(list) {
+      return list is list && list.size() >= 1 && list.size() <= 8;
+    }
+
+    // --- Validators ---
+    function isValidUserProfile(d, userId) {
+      return d.uid == userId
+        && (!('shortPlayerUid' in d) || (d.shortPlayerUid is string && d.shortPlayerUid.matches('^PLR-[0-9]{6}$')))
+        && (!('isGuest' in d) || d.isGuest is bool)
+        && (!('displayName' in d) || isStringBetween(d.displayName, 1, 40))
+        && (!('photoUrl' in d) || isStringBetween(d.photoUrl, 0, 500))
+        && (!('equippedWeaponId' in d) || isStringBetween(d.equippedWeaponId, 1, 40))
+        && (!('equippedSkinId' in d) || isStringBetween(d.equippedSkinId, 1, 40))
+        && (!('attachments' in d) || isValidAttachmentsList(d.attachments))
+        && (!('coins' in d) || (d.coins is int && d.coins >= 0 && d.coins <= 10000000))
+        && (!('totalKills' in d) || (d.totalKills is int && d.totalKills >= 0 && d.totalKills <= 1000000))
+        && (!('totalWins' in d) || (d.totalWins is int && d.totalWins >= 0 && d.totalWins <= 1000000))
+        && (!('totalScore' in d) || (d.totalScore is int && d.totalScore >= 0 && d.totalScore <= 100000000))
+        && (!('gyroMode' in d) || d.gyroMode in ['OFF', 'ALWAYS_ON', 'ADS_ONLY', 'AR_ASSIST'])
+        && (!('masterSensitivity' in d) || isNumberBetween(d.masterSensitivity, 0.1, 3.0))
+        && (!('horizontalSensitivity' in d) || isNumberBetween(d.horizontalSensitivity, 0.1, 3.0))
+        && (!('verticalSensitivity' in d) || isNumberBetween(d.verticalSensitivity, 0.1, 3.0))
+        && (!('adsSensitivity' in d) || isNumberBetween(d.adsSensitivity, 0.1, 3.0))
+        && (!('gyroSensitivity' in d) || isNumberBetween(d.gyroSensitivity, 0.1, 3.0))
+        && (!('gyroSmoothing' in d) || isNumberBetween(d.gyroSmoothing, 0.0, 0.95))
+        && (!('invertTouchX' in d) || d.invertTouchX is bool)
+        && (!('invertTouchY' in d) || d.invertTouchY is bool)
+        && (!('invertGyroX' in d) || d.invertGyroX is bool)
+        && (!('invertGyroY' in d) || d.invertGyroY is bool)
+        && (!('invertArX' in d) || d.invertArX is bool)
+        && (!('invertArY' in d) || d.invertArY is bool)
+        && (!('soundVolume' in d) || isNumberBetween(d.soundVolume, 0.0, 1.0))
+        && (!('musicVolume' in d) || isNumberBetween(d.musicVolume, 0.0, 1.0))
+        && (!('soundEnabled' in d) || d.soundEnabled is bool)
+        && (!('hapticsEnabled' in d) || d.hapticsEnabled is bool)
+        && (!('graphicsQuality' in d) || d.graphicsQuality in ['LOW', 'MEDIUM', 'HIGH'])
+        && (!('createdAt' in d) || isValidTimestamp(d.createdAt))
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidLiveEventConfig(d) {
+      return d.keys().hasOnly(['activeEventId', 'headline', 'updatedAt'])
+        && isStringBetween(d.activeEventId, 0, 80)
+        && (!('headline' in d) || isStringBetween(d.headline, 0, 120))
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidLiveEvent(d) {
+      return d.keys().hasOnly([
+          'title', 'subtitle', 'active', 'startTimeMs', 'endTimeMs',
+          'eventType', 'rewardMultiplier', 'bannerColor', 'targetScore',
+          'createdAt', 'updatedAt'
+        ])
+        && isStringBetween(d.title, 2, 80)
+        && isStringBetween(d.subtitle, 0, 160)
+        && d.active is bool
+        && d.startTimeMs is int && d.startTimeMs >= 0
+        && d.endTimeMs is int && d.endTimeMs >= d.startTimeMs
+        && d.eventType in ['AR_SHOWDOWN', 'GYRO_CUP', 'TEAM_BLITZ', 'HEADSHOT_HOUR']
+        && isNumberBetween(d.rewardMultiplier, 1.0, 10.0)
+        && isStringBetween(d.bannerColor, 4, 16)
+        && d.targetScore is int && d.targetScore >= 10 && d.targetScore <= 1000000
+        && isValidTimestamp(d.createdAt)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(d, uid) {
+      return d.keys().hasOnly(['uid', 'displayName', 'score', 'kills', 'weaponName', 'createdAt', 'updatedAt'])
+        && d.uid == uid
+        && isStringBetween(d.displayName, 1, 40)
+        && d.score is int && d.score >= 0 && d.score <= 10000000
+        && d.kills is int && d.kills >= 0 && d.kills <= 100000
+        && isStringBetween(d.weaponName, 1, 50)
+        && isValidTimestamp(d.createdAt)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidRoomCreate(d, roomCode) {
+      return roomCode.matches('^[A-Z0-9]{6}$')
+        && d.keys().hasOnly([
+          'code', 'hostUid', 'status', 'mode', 'memberUids',
+          'maxPlayers', 'eventId', 'matchRound', 'createdAt', 'updatedAt'
+        ])
+        && d.code == roomCode
+        && d.hostUid == request.auth.uid
+        && d.status == 'waiting'
+        && d.mode in ['ARENA', 'AR_COMBAT']
+        && isValidMemberList(d.memberUids)
+        && d.memberUids.size() == 1
+        && request.auth.uid in d.memberUids
+        && d.maxPlayers is int && d.maxPlayers >= 2 && d.maxPlayers <= 8
+        && (!('eventId' in d) || isStringBetween(d.eventId, 0, 80))
+        && d.matchRound is int && d.matchRound == 1
+        && isValidTimestamp(d.createdAt)
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidRoomUpdate(oldD, newD) {
+      let changed = newD.diff(oldD).affectedKeys();
+      let baseOk = changed.hasOnly(['status', 'mode', 'memberUids', 'maxPlayers', 'eventId', 'matchRound', 'updatedAt'])
+        && newD.code == oldD.code
+        && newD.hostUid == oldD.hostUid
+        && newD.createdAt == oldD.createdAt
+        && newD.status in ['waiting', 'playing', 'finished']
+        && newD.mode in ['ARENA', 'AR_COMBAT']
+        && isValidMemberList(newD.memberUids)
+        && newD.maxPlayers is int && newD.maxPlayers >= 2 && newD.maxPlayers <= 8
+        && newD.matchRound is int && newD.matchRound >= oldD.matchRound && newD.matchRound <= 999
+        && isValidTimestamp(newD.updatedAt);
+
+      let hostChange = (request.auth.uid == oldD.hostUid || isAdmin());
+      let playerJoin = oldD.status == 'waiting'
+        && changed.hasOnly(['memberUids', 'updatedAt'])
+        && newD.memberUids.hasAll(oldD.memberUids)
+        && newD.memberUids.size() == oldD.memberUids.size() + 1
+        && newD.memberUids.size() <= oldD.maxPlayers
+        && request.auth.uid in newD.memberUids
+        && !(request.auth.uid in oldD.memberUids);
+      let playerLeave = (request.auth.uid in oldD.memberUids)
+        && changed.hasOnly(['memberUids', 'updatedAt'])
+        && oldD.memberUids.hasAll(newD.memberUids)
+        && newD.memberUids.size() == oldD.memberUids.size() - 1
+        && !(request.auth.uid in newD.memberUids);
+
+      return baseOk && (hostChange || playerJoin || playerLeave);
+    }
+
+    function isValidRoomPlayer(d, uid, roomCode) {
+      return d.keys().hasOnly([
+          'uid', 'displayName', 'memberUids', 'ready', 'alive', 'hp', 'maxHp',
+          'score', 'kills', 'deaths', 'weaponId', 'skinId', 'attachments',
+          'posX', 'posY', 'posZ', 'yawDeg', 'pitchDeg', 'shotSeq', 'grenadeSeq',
+          'grenadeX', 'grenadeY', 'grenadeZ', 'lastHitByUid', 'lastHitDamage',
+          'lastHitDirDeg', 'flinchAtMs', 'respawnAtMs', 'updatedAt'
+        ])
+        && d.uid == uid
+        && isStringBetween(d.displayName, 1, 40)
+        && isValidMemberList(d.memberUids)
+        && uid in d.memberUids
+        && isRoomMember(roomCode)
+        && d.ready is bool
+        && d.alive is bool
+        && d.hp is int && d.hp >= 0 && d.hp <= 200
+        && d.maxHp is int && d.maxHp >= 50 && d.maxHp <= 200
+        && d.score is int && d.score >= 0 && d.score <= 1000000
+        && d.kills is int && d.kills >= 0 && d.kills <= 10000
+        && d.deaths is int && d.deaths >= 0 && d.deaths <= 10000
+        && isStringBetween(d.weaponId, 1, 40)
+        && isStringBetween(d.skinId, 1, 40)
+        && (!('attachments' in d) || isValidAttachmentsList(d.attachments))
+        && isNumberBetween(d.posX, -20.0, 20.0)
+        && isNumberBetween(d.posY, -5.0, 10.0)
+        && isNumberBetween(d.posZ, -20.0, 20.0)
+        && isNumberBetween(d.yawDeg, -360.0, 360.0)
+        && isNumberBetween(d.pitchDeg, -90.0, 90.0)
+        && d.shotSeq is int && d.shotSeq >= 0
+        && d.grenadeSeq is int && d.grenadeSeq >= 0
+        && (!('grenadeX' in d) || isNumberBetween(d.grenadeX, -30.0, 30.0))
+        && (!('grenadeY' in d) || isNumberBetween(d.grenadeY, -10.0, 30.0))
+        && (!('grenadeZ' in d) || isNumberBetween(d.grenadeZ, -30.0, 30.0))
+        && (!('lastHitByUid' in d) || isStringBetween(d.lastHitByUid, 0, 128))
+        && (!('lastHitDamage' in d) || (d.lastHitDamage is int && d.lastHitDamage >= 0 && d.lastHitDamage <= 200))
+        && (!('lastHitDirDeg' in d) || isNumberBetween(d.lastHitDirDeg, -360.0, 360.0))
+        && (!('flinchAtMs' in d) || (d.flinchAtMs is int && d.flinchAtMs >= 0))
+        && (!('respawnAtMs' in d) || (d.respawnAtMs is int && d.respawnAtMs >= 0))
+        && isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidRoomPlayerUpdate(oldD, newD, uid, roomCode) {
+      let changed = newD.diff(oldD).affectedKeys();
+      let selfUpdate = isOwner(uid) && isValidRoomPlayer(newD, uid, roomCode) && newD.uid == oldD.uid;
+      let combatHitUpdate = isRoomMember(roomCode)
+        && request.auth.uid != uid
+        && changed.hasOnly(['hp', 'alive', 'deaths', 'lastHitByUid', 'lastHitDamage', 'lastHitDirDeg', 'flinchAtMs', 'respawnAtMs', 'updatedAt'])
+        && newD.hp is int && newD.hp >= 0 && newD.hp <= oldD.hp
+        && newD.alive is bool
+        && newD.deaths is int && newD.deaths >= oldD.deaths && newD.deaths <= oldD.deaths + 1
+        && (!('lastHitByUid' in newD) || newD.lastHitByUid == request.auth.uid)
+        && (!('lastHitDamage' in newD) || (newD.lastHitDamage is int && newD.lastHitDamage >= 0 && newD.lastHitDamage <= 200))
+        && isValidTimestamp(newD.updatedAt);
+      let memberListSync = (isRoomHost(roomCode) || isRoomMember(roomCode))
+        && changed.hasOnly(['memberUids', 'updatedAt'])
+        && isValidMemberList(newD.memberUids)
+        && isValidTimestamp(newD.updatedAt);
+      return selfUpdate || combatHitUpdate || memberListSync;
+    }
+
+    function isValidRoomEvent(d, roomCode) {
+      return d.keys().hasOnly([
+          'memberUids', 'actorUid', 'actorName', 'targetUid', 'targetName',
+          'eventType', 'damage', 'hitZone', 'createdAt'
+        ])
+        && isValidMemberList(d.memberUids)
+        && isRoomMember(roomCode)
+        && request.auth.uid in d.memberUids
+        && d.actorUid == request.auth.uid
+        && isStringBetween(d.actorName, 1, 40)
+        && (!('targetUid' in d) || isStringBetween(d.targetUid, 0, 128))
+        && (!('targetName' in d) || isStringBetween(d.targetName, 0, 40))
+        && d.eventType in ['shot', 'hit', 'grenade', 'elim', 'emote']
+        && d.damage is int && d.damage >= 0 && d.damage <= 200
+        && (
+          d.hitZone in ['head', 'torso', 'limb', 'blast', 'none'] ||
+          (d.eventType == 'emote' && d.hitZone in ['Nice Shot!', 'Rematch?', 'Cover Me!', 'GG!'])
+        )
+        && isValidTimestamp(d.createdAt);
+    }
+
+    function isValidRoomHit(d, roomCode) {
+      return d.keys().hasOnly([
+          'memberUids', 'attackerUid', 'attackerName', 'targetUid',
+          'damage', 'hitZone', 'hitDirDeg', 'createdAt'
+        ])
+        && isValidMemberList(d.memberUids)
+        && isRoomMember(roomCode)
+        && request.auth.uid in d.memberUids
+        && d.attackerUid == request.auth.uid
+        && isStringBetween(d.attackerName, 1, 40)
+        && isStringBetween(d.targetUid, 1, 128)
+        && d.targetUid != request.auth.uid
+        && d.damage is int && d.damage >= 1 && d.damage <= 200
+        && d.hitZone in ['head', 'torso', 'limb', 'blast']
+        && isNumberBetween(d.hitDirDeg, -360.0, 360.0)
+        && isValidTimestamp(d.createdAt);
+    }
+
+    // --- Match Rules ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && incoming().keys().hasOnly([
+          'uid', 'shortPlayerUid', 'isGuest', 'displayName', 'photoUrl', 'equippedWeaponId', 'equippedSkinId',
+          'attachments', 'coins', 'totalKills', 'totalWins', 'totalScore',
+          'gyroMode', 'masterSensitivity', 'horizontalSensitivity', 'verticalSensitivity',
+          'adsSensitivity', 'gyroSensitivity', 'gyroSmoothing',
+          'invertTouchX', 'invertTouchY', 'invertGyroX', 'invertGyroY',
+          'invertArX', 'invertArY', 'soundVolume', 'musicVolume',
+          'soundEnabled', 'hapticsEnabled', 'graphicsQuality', 'createdAt', 'updatedAt'
+        ])
+        && isValidUserProfile(incoming(), userId);
+      allow update: if isOwner(userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shortPlayerUid', 'isGuest', 'displayName', 'photoUrl', 'equippedWeaponId', 'equippedSkinId',
+          'attachments', 'coins', 'totalKills', 'totalWins', 'totalScore',
+          'gyroMode', 'masterSensitivity', 'horizontalSensitivity', 'verticalSensitivity',
+          'adsSensitivity', 'gyroSensitivity', 'gyroSmoothing',
+          'invertTouchX', 'invertTouchY', 'invertGyroX', 'invertGyroY',
+          'invertArX', 'invertArY', 'soundVolume', 'musicVolume',
+          'soundEnabled', 'hapticsEnabled', 'graphicsQuality', 'updatedAt'
+        ])
+        && incoming().uid == existing().uid
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isValidUserProfile(incoming(), userId);
+      allow delete: if isAdmin();
+
+      match /friends/{friendId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId)
+          && incoming().keys().hasOnly([
+            'friendUid', 'shortPlayerUid', 'displayName', 'isGuest', 'addedAtMs', 'updatedAt'
+          ])
+          && incoming().friendUid == friendId
+          && incoming().shortPlayerUid is string && incoming().shortPlayerUid.matches('^PLR-[0-9]{6}$')
+          && isStringBetween(incoming().displayName, 1, 40)
+          && incoming().isGuest is bool
+          && incoming().addedAtMs is int && incoming().addedAtMs >= 0
+          && isValidTimestamp(incoming().updatedAt);
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      match /adPass/{docId} {
+        allow get: if isOwner(userId) || isAdmin();
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId)
+          && docId == 'status'
+          && incoming().keys().hasOnly([
+            'uid', 'totalAdsWatched', 'cycleAdsWatched', 'adFreeUntil',
+            'claimedTiers', 'claimedMilestones', 'supporterGoldUnlocked',
+            'lastAdWatchedAtMs', 'updatedAt'
+          ])
+          && incoming().uid == userId
+          && incoming().totalAdsWatched is int && incoming().totalAdsWatched >= 0 && incoming().totalAdsWatched <= 1
+          && incoming().cycleAdsWatched is int && incoming().cycleAdsWatched >= 0 && incoming().cycleAdsWatched <= 1
+          && incoming().adFreeUntil is int && incoming().adFreeUntil == 0
+          && incoming().claimedTiers is list && incoming().claimedTiers.size() <= 10
+          && incoming().claimedMilestones is list && incoming().claimedMilestones.size() <= 30
+          && incoming().supporterGoldUnlocked is bool && incoming().supporterGoldUnlocked == false
+          && isValidTimestamp(incoming().updatedAt);
+        allow update: if isOwner(userId)
+          && docId == 'status'
+          && incoming().keys().hasOnly([
+            'uid', 'totalAdsWatched', 'cycleAdsWatched', 'adFreeUntil',
+            'claimedTiers', 'claimedMilestones', 'supporterGoldUnlocked',
+            'lastAdWatchedAtMs', 'updatedAt'
+          ])
+          && incoming().uid == existing().uid
+          && incoming().totalAdsWatched is int
+          && incoming().totalAdsWatched >= existing().totalAdsWatched
+          && incoming().totalAdsWatched <= existing().totalAdsWatched + 1
+          && incoming().cycleAdsWatched is int && incoming().cycleAdsWatched >= 0
+          && incoming().adFreeUntil is int
+          && (
+            incoming().adFreeUntil == existing().adFreeUntil ||
+            existing().cycleAdsWatched >= 1000
+          )
+          && (
+            incoming().supporterGoldUnlocked == existing().supporterGoldUnlocked ||
+            (incoming().supporterGoldUnlocked == true && existing().cycleAdsWatched >= 2000)
+          )
+          && isValidTimestamp(incoming().updatedAt);
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /player_ids/{shortId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && shortId.matches('^PLR-[0-9]{6}$')
+        && incoming().keys().hasOnly(['uid', 'shortPlayerUid', 'displayName', 'isGuest', 'createdAt', 'updatedAt'])
+        && incoming().uid == request.auth.uid
+        && incoming().shortPlayerUid == shortId
+        && isStringBetween(incoming().displayName, 1, 40)
+        && incoming().isGuest is bool
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn()
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().shortPlayerUid == existing().shortPlayerUid
+        && incoming().createdAt == existing().createdAt
+        && isStringBetween(incoming().displayName, 1, 40)
+        && incoming().isGuest is bool
+        && isValidTimestamp(incoming().updatedAt);
+      allow delete: if isAdmin();
+    }
+
+    match /config/live_event {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidLiveEventConfig(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (resource.data.active == true || isAdmin());
+      allow create: if isAdmin() && isValidLiveEvent(incoming());
+      allow update: if isAdmin()
+        && isValidLiveEvent(incoming())
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin();
+
+      match /leaderboard/{uid} {
+        allow get: if isSignedIn();
+        allow list: if isSignedIn() && request.query.limit <= 100;
+        allow create: if isOwner(uid) && isValidLeaderboardEntry(incoming(), uid);
+        allow update: if isOwner(uid)
+          && isValidLeaderboardEntry(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.memberUids ||
+        (isAdmin() && request.query.limit <= 50)
+      );
+      allow create: if isSignedIn() && isValidRoomCreate(incoming(), roomCode);
+      allow update: if isSignedIn() && isValidRoomUpdate(existing(), incoming());
+      allow delete: if isSignedIn() && (existing().hostUid == request.auth.uid || isAdmin());
+
+      match /players/{uid} {
+        allow get: if isSignedIn() && (isOwner(uid) || isRoomMember(roomCode) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+        allow create: if isOwner(uid) && isValidRoomPlayer(incoming(), uid, roomCode);
+        allow update: if isSignedIn() && isValidRoomPlayerUpdate(existing(), incoming(), uid, roomCode);
+        allow delete: if isOwner(uid) || isRoomHost(roomCode) || isAdmin();
+      }
+
+      match /hits/{hitId} {
+        allow get: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+        allow create: if isSignedIn() && isValidRoomHit(incoming(), roomCode);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+
+      match /events_feed/{eventId} {
+        allow get: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+        allow create: if isSignedIn() && isValidRoomEvent(incoming(), roomCode);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">StrikeCam 3D</string>
+    <string name="loading_title">LOADING</string>
+    <string name="loading_subtitle">Initializing 3D Ballistics &amp; Optics...</string>
+    <string name="btn_play">PLAY</string>
+    <string name="btn_privacy">PRIVACY</string>
+    <string name="btn_more_games">MORE GAMES</string>
+    <string name="btn_no_ads">NO ADS</string>
+    <string name="btn_leaderboard">LEADERBOARD</string>
+    <string name="btn_shop">SHOP</string>
+    <string name="btn_get_gift">GET GIFT</string>
+    <string name="btn_achievements">ACHIEVEMENTS</string>
+    <string name="btn_ar_mode">AR MODE</string>
+    <string name="btn_profile">PROFILE</string>
+    <string name="btn_settings">SETTINGS</string>
+    <string name="btn_back">BACK</string>
+    <string name="btn_equip">EQUIP</string>
+    <string name="btn_equipped">EQUIPPED</string>
+    <string name="btn_unlock">UNLOCK</string>
+    <string name="btn_claim">CLAIM</string>
+    <string name="btn_claimed">CLAIMED</string>
+    <string name="btn_buy">BUY</string>
+    <string name="btn_close">CLOSE</string>
+    <string name="btn_ar_on">AR ON</string>
+    <string name="btn_ar_off">AR OFF</string>
+    <string name="btn_place_here">RE-CENTER</string>
+    <string name="label_virtual_sim">VIRTUAL SIMULATION</string>
+    <string name="label_ar_fallback">ARCore unavailable • 3D Sensor Mode active</string>
+    <string name="label_camera_denied">Camera permission denied • Showing 3D Range</string>
+    <string name="label_ad_banner_tag">AD</string>
+    <string name="label_ad_banner_title">StrikeCam Pro Pass — Unlock No Ads &amp; 1,500 Coins</string>
+    <string name="label_ad_banner_cta">REMOVE ADS</string>
+    <string name="tab_weapons">WEAPONS</string>
+    <string name="tab_skins">SKINS</string>
+</resources>

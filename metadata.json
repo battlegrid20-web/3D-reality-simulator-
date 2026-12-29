@@ -1,0 +1,6 @@
+{
+  "name": "StrikeCam 3D",
+  "description": "3D first-person gun camera simulator with rotatable weapon showroom, 10 custom skins, mounted optical scope, live CameraX AR simulation mode, targets, rewards, and full mobile HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

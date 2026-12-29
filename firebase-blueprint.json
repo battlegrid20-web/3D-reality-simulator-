@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registry of verified admin UIDs allowed to manage live events and rooms.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user profile, loadout, gyro/sensitivity preferences, and combat stats.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "shortPlayerUid": { "type": "string" },
+        "isGuest": { "type": "boolean" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "equippedWeaponId": { "type": "string" },
+        "equippedSkinId": { "type": "string" },
+        "attachments": { "type": "array", "items": { "type": "string" } },
+        "coins": { "type": "integer" },
+        "totalKills": { "type": "integer" },
+        "totalWins": { "type": "integer" },
+        "totalScore": { "type": "integer" },
+        "gyroMode": { "type": "string", "enum": ["OFF", "ALWAYS_ON", "ADS_ONLY", "AR_ASSIST"] },
+        "masterSensitivity": { "type": "number" },
+        "horizontalSensitivity": { "type": "number" },
+        "verticalSensitivity": { "type": "number" },
+        "adsSensitivity": { "type": "number" },
+        "gyroSensitivity": { "type": "number" },
+        "gyroSmoothing": { "type": "number" },
+        "invertTouchX": { "type": "boolean" },
+        "invertTouchY": { "type": "boolean" },
+        "invertGyroX": { "type": "boolean" },
+        "invertGyroY": { "type": "boolean" },
+        "invertArX": { "type": "boolean" },
+        "invertArY": { "type": "boolean" },
+        "soundVolume": { "type": "number" },
+        "musicVolume": { "type": "number" },
+        "soundEnabled": { "type": "boolean" },
+        "hapticsEnabled": { "type": "boolean" },
+        "graphicsQuality": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "equippedWeaponId", "equippedSkinId", "createdAt", "updatedAt"]
+    },
+    "LiveEventConfig": {
+      "title": "LiveEventConfig",
+      "description": "Global pointer document referencing the currently featured live event.",
+      "type": "object",
+      "properties": {
+        "activeEventId": { "type": "string" },
+        "headline": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activeEventId", "updatedAt"]
+    },
+    "LiveEvent": {
+      "title": "LiveEvent",
+      "description": "Timed live event with reward multiplier, target score, and schedule.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "active": { "type": "boolean" },
+        "startTimeMs": { "type": "integer" },
+        "endTimeMs": { "type": "integer" },
+        "eventType": { "type": "string", "enum": ["AR_SHOWDOWN", "GYRO_CUP", "TEAM_BLITZ", "HEADSHOT_HOUR"] },
+        "rewardMultiplier": { "type": "number" },
+        "bannerColor": { "type": "string" },
+        "targetScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "active", "startTimeMs", "endTimeMs", "eventType", "rewardMultiplier", "bannerColor", "targetScore", "createdAt", "updatedAt"]
+    },
+    "EventLeaderboardEntry": {
+      "title": "EventLeaderboardEntry",
+      "description": "Player score row inside a live event leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "score": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "weaponName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "score", "kills", "weaponName", "createdAt", "updatedAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Multiplayer match lobby room keyed by 6-character uppercase room code.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "mode": { "type": "string", "enum": ["ARENA", "AR_COMBAT"] },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "maxPlayers": { "type": "integer" },
+        "eventId": { "type": "string" },
+        "matchRound": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "hostUid", "status", "mode", "memberUids", "maxPlayers", "matchRound", "createdAt", "updatedAt"]
+    },
+    "RoomPlayerState": {
+      "title": "RoomPlayerState",
+      "description": "Throttled realtime combat state of one player inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "ready": { "type": "boolean" },
+        "alive": { "type": "boolean" },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "score": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "deaths": { "type": "integer" },
+        "weaponId": { "type": "string" },
+        "skinId": { "type": "string" },
+        "attachments": { "type": "array", "items": { "type": "string" } },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "posZ": { "type": "number" },
+        "yawDeg": { "type": "number" },
+        "pitchDeg": { "type": "number" },
+        "shotSeq": { "type": "integer" },
+        "grenadeSeq": { "type": "integer" },
+        "grenadeX": { "type": "number" },
+        "grenadeY": { "type": "number" },
+        "grenadeZ": { "type": "number" },
+        "lastHitByUid": { "type": "string" },
+        "lastHitDamage": { "type": "integer" },
+        "lastHitDirDeg": { "type": "number" },
+        "flinchAtMs": { "type": "integer" },
+        "respawnAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "memberUids", "ready", "alive", "hp", "maxHp", "score", "kills", "deaths", "weaponId", "skinId", "posX", "posY", "posZ", "yawDeg", "pitchDeg", "shotSeq", "grenadeSeq", "updatedAt"]
+    },
+    "RoomCombatEvent": {
+      "title": "RoomCombatEvent",
+      "description": "Append-only shot, hit, grenade, and elimination feed entry in a room.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["shot", "hit", "grenade", "elim"] },
+        "damage": { "type": "integer" },
+        "hitZone": { "type": "string", "enum": ["head", "torso", "limb", "blast", "none"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "actorUid", "actorName", "eventType", "damage", "hitZone", "createdAt"]
+    },
+    "RoomHitRecord": {
+      "title": "RoomHitRecord",
+      "description": "Real-time bullet/grenade hit notification driving instant damage vignettes and audio on target devices.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "attackerUid": { "type": "string" },
+        "attackerName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "damage": { "type": "integer" },
+        "hitZone": { "type": "string", "enum": ["head", "torso", "limb", "blast"] },
+        "hitDirDeg": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "attackerUid", "attackerName", "targetUid", "damage", "hitZone", "hitDirDeg", "createdAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/admins/{adminUid}": { "schema": "AdminRecord", "description": "Verified admin registry." },
+    "/users/{userId}": { "schema": "UserProfile", "description": "Private user profile, settings, and stats." },
+    "/users/{userId}/friends/{friendId}": { "schema": "UserProfile", "description": "Per-user friends list keyed by friend UID." },
+    "/player_ids/{shortId}": { "schema": "UserProfile", "description": "Unique non-colliding PLR-XXXXXX player ID registry." },
+    "/config/live_event": { "schema": "LiveEventConfig", "description": "Current active live event pointer." },
+    "/events/{eventId}": { "schema": "LiveEvent", "description": "Live event definitions managed by admins." },
+    "/events/{eventId}/leaderboard/{uid}": { "schema": "EventLeaderboardEntry", "description": "Per-event leaderboard scores." },
+    "/rooms/{roomCode}": { "schema": "MultiplayerRoom", "description": "6-character multiplayer rooms." },
+    "/rooms/{roomCode}/players/{uid}": { "schema": "RoomPlayerState", "description": "Synced player state inside room." },
+    "/rooms/{roomCode}/hits/{hitId}": { "schema": "RoomHitRecord", "description": "Real-time incoming hit events." },
+    "/rooms/{roomCode}/events_feed/{eventId}": { "schema": "RoomCombatEvent", "description": "Combat feed for shots/hits/grenades/eliminations." }
+  }
+}

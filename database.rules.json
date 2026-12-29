@@ -1,0 +1,157 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "rooms": {
+      ".read": "auth != null && auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous'",
+
+      "$roomCode": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous'",
+
+        "meta": {
+          ".validate": "$roomCode.matches(/^[A-Z0-9]{6}$/)",
+          ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() == auth.uid) || data.child('hostUid').val() == auth.uid || (auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous') || (!newData.exists() && data.child('hostUid').val() == auth.uid))",
+          "code": { ".validate": "newData.isString() && newData.val() == $roomCode" },
+          "hostUid": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128 && (!data.exists() || newData.val() == data.val())" },
+          "status": { ".validate": "newData.val() == 'waiting' || newData.val() == 'playing' || newData.val() == 'finished'" },
+          "mode": { ".validate": "newData.val() == 'ARENA' || newData.val() == 'AR_COMBAT'" },
+          "maxPlayers": { ".validate": "newData.isNumber() && newData.val() >= 2 && newData.val() <= 8" },
+          "eventId": { ".validate": "newData.isString() && newData.val().length <= 80" },
+          "matchRound": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 999" },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "updatedAt": { ".validate": "newData.isNumber()" }
+        },
+
+        "players": {
+          "$uid": {
+            ".write": "auth != null && (auth.uid == $uid || root.child('rooms/' + $roomCode + '/meta/hostUid').val() == auth.uid || (auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous') || (data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && newData.child('uid').val() == data.child('uid').val() && newData.child('name').val() == data.child('name').val() && newData.child('score').val() == data.child('score').val() && newData.child('kills').val() == data.child('kills').val() && newData.child('hp').val() <= data.child('hp').val()))",
+            "uid": { ".validate": "newData.isString() && newData.val() == $uid" },
+            "shortPlayerUid": { ".validate": "newData.isString() && newData.val().matches(/^PLR-[0-9]{6}$/)" },
+            "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "isGuest": { ".validate": "newData.isBoolean()" },
+            "online": { ".validate": "newData.isBoolean()" },
+            "ready": { ".validate": "newData.isBoolean()" },
+            "alive": { ".validate": "newData.isBoolean()" },
+            "hp": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= (newData.parent().child('maxHp').exists() ? newData.parent().child('maxHp').val() : 200)"
+            },
+            "maxHp": { ".validate": "newData.isNumber() && newData.val() >= 50 && newData.val() <= 200" },
+            "score": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000" },
+            "kills": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "deaths": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000" },
+            "lastHitByUid": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "lastHitDamage": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200" },
+            "lastHitDirDeg": { ".validate": "newData.isNumber() && newData.val() >= -360 && newData.val() <= 360" },
+            "flinchAtMs": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "respawnAtMs": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "lastSeenAt": { ".validate": "newData.isNumber()" },
+            "updatedAt": { ".validate": "newData.isNumber()" }
+          }
+        },
+
+        "transforms": {
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid",
+            "pos": {
+              "x": { ".validate": "newData.isNumber() && newData.val() >= -20 && newData.val() <= 20" },
+              "y": { ".validate": "newData.isNumber() && newData.val() >= -5 && newData.val() <= 10" },
+              "z": { ".validate": "newData.isNumber() && newData.val() >= -20 && newData.val() <= 20" }
+            },
+            "rot": {
+              "yaw": { ".validate": "newData.isNumber() && newData.val() >= -360 && newData.val() <= 360" },
+              "pitch": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" }
+            },
+            "gyroYaw": { ".validate": "newData.isNumber() && newData.val() >= -360 && newData.val() <= 360" },
+            "gyroPitch": { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
+            "arAnchorId": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "shotSeq": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "grenadeSeq": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "updatedAt": { ".validate": "newData.isNumber()" }
+          }
+        },
+
+        "hits": {
+          "$hitId": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && newData.child('attackerUid').val() == auth.uid && newData.child('targetUid').val() != auth.uid",
+            "attackerUid": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+            "attackerName": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "targetUid": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128" },
+            "damage": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 200" },
+            "hitZone": { ".validate": "newData.val() == 'head' || newData.val() == 'torso' || newData.val() == 'limb' || newData.val() == 'blast'" },
+            "weaponId": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "hitDirDeg": { ".validate": "newData.isNumber() && newData.val() >= -360 && newData.val() <= 360" },
+            "ts": { ".validate": "newData.isNumber()" }
+          }
+        },
+
+        "grenades": {
+          "$grenadeId": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && newData.child('throwerUid').val() == auth.uid",
+            "throwerUid": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+            "throwerName": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "startPos": {
+              "x": { ".validate": "newData.isNumber() && newData.val() >= -30 && newData.val() <= 30" },
+              "y": { ".validate": "newData.isNumber() && newData.val() >= -10 && newData.val() <= 30" },
+              "z": { ".validate": "newData.isNumber() && newData.val() >= -30 && newData.val() <= 30" }
+            },
+            "velocity": {
+              "x": { ".validate": "newData.isNumber() && newData.val() >= -20 && newData.val() <= 20" },
+              "y": { ".validate": "newData.isNumber() && newData.val() >= -20 && newData.val() <= 20" },
+              "z": { ".validate": "newData.isNumber() && newData.val() >= -20 && newData.val() <= 20" }
+            },
+            "fuseMs": { ".validate": "newData.isNumber() && newData.val() >= 500 && newData.val() <= 6000" },
+            "ts": { ".validate": "newData.isNumber()" }
+          }
+        },
+
+        "feed": {
+          "$feedId": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && newData.child('actorUid').val() == auth.uid",
+            "actorUid": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+            "actorName": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "targetUid": { ".validate": "newData.isString() && newData.val().length <= 128" },
+            "targetName": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "eventType": { ".validate": "newData.val() == 'shot' || newData.val() == 'hit' || newData.val() == 'grenade' || newData.val() == 'elim' || newData.val() == 'emote'" },
+            "damage": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200" },
+            "hitZone": { ".validate": "newData.val() == 'head' || newData.val() == 'torso' || newData.val() == 'limb' || newData.val() == 'blast' || newData.val() == 'none' || newData.val() == 'Nice Shot!' || newData.val() == 'Rematch?' || newData.val() == 'Cover Me!' || newData.val() == 'GG!'" },
+            "ts": { ".validate": "newData.isNumber()" }
+          }
+        }
+      }
+    },
+
+    "users": {
+      "$uid": {
+        "adPass": {
+          ".read": "auth != null && (auth.uid == $uid || (auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous'))",
+          ".write": "auth != null && (auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous')",
+          "totalAdsWatched": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+          "adFreeUntil": { ".validate": "newData.isNumber() && newData.val() >= 0" }
+        }
+      }
+    },
+
+    "player_ids": {
+      "$shortId": {
+        ".read": "auth != null",
+        ".write": "auth != null && $shortId.matches(/^PLR-[0-9]{6}$/) && ((!data.exists() && newData.child('uid').val() == auth.uid) || data.child('uid').val() == auth.uid)",
+        "uid": { ".validate": "newData.isString() && newData.val() == auth.uid" },
+        "shortPlayerUid": { ".validate": "newData.isString() && newData.val() == $shortId" },
+        "displayName": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+        "isGuest": { ".validate": "newData.isBoolean()" }
+      }
+    },
+
+    "events": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous'"
+    },
+
+    "config": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'abhinavrai009566@gmail.com' && auth.token.email_verified == true && auth.token.firebase.sign_in_provider != 'anonymous'"
+    }
+  }
+}
