@@ -686,8 +686,8 @@ fun AdBannerStrip(
                                     wasLeaderboard = useLeaderboard && !forceStandardBanner,
                                     isNoFill = isNoFill
                                 )
-                                if (useLeaderboard && !forceStandardBanner) {
-                                    // Retry once with universally filled horizontal 320x50 banner size
+                                if (useLeaderboard && !forceStandardBanner && !isNoFill) {
+                                    // Switch size only on non-NO_FILL errors so we don't double-fire NO_FILL requests
                                     forceStandardBanner = true
                                 }
                             }
@@ -708,7 +708,8 @@ fun AdBannerStrip(
 
         androidx.compose.runtime.LaunchedEffect(bannerView, adsInitialized, bannerLoaded) {
             if (bannerView != null && adsInitialized && !bannerLoaded) {
-                kotlinx.coroutines.delay(26_000L)
+                val waitMs = UnityAdsManager.remainingBannerCooldownMs().coerceAtLeast(60_000L)
+                kotlinx.coroutines.delay(waitMs)
                 if (!bannerLoaded && UnityAdsManager.canRequestBanner()) {
                     runCatching { bannerView.load() }
                 }

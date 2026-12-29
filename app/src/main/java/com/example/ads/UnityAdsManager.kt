@@ -35,8 +35,9 @@ object UnityAdsManager {
 
     // Frequency cap between interstitial ads so players never see excessive ads.
     private const val INTERSTITIAL_COOLDOWN_MS = 60_000L
-    private const val NO_FILL_RETRY_DELAY_MS = 20_000L
-    private const val BANNER_NO_FILL_COOLDOWN_MS = 25_000L
+    private const val NO_FILL_RETRY_DELAY_MS = 45_000L
+    private const val BANNER_NO_FILL_BASE_COOLDOWN_MS = 60_000L
+    private const val BANNER_NO_FILL_MAX_COOLDOWN_MS = 300_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -49,25 +50,35 @@ object UnityAdsManager {
     private var rewardedRetryRunnable: Runnable? = null
 
     @Volatile
-    private var preferStandardBannerOnly = false
+    private var preferStandardBannerOnly = true
     @Volatile
     private var bannerRetryAfterMs = 0L
+    @Volatile
+    private var bannerConsecutiveNoFills = 0
 
     fun shouldPreferStandardBanner(): Boolean = preferStandardBannerOnly
 
     fun canRequestBanner(): Boolean = System.currentTimeMillis() >= bannerRetryAfterMs
 
+    fun remainingBannerCooldownMs(): Long =
+        (bannerRetryAfterMs - System.currentTimeMillis()).coerceAtLeast(0L)
+
     fun onBannerLoadSucceeded() {
         bannerRetryAfterMs = 0L
+        bannerConsecutiveNoFills = 0
     }
 
     fun onBannerLoadFailed(wasLeaderboard: Boolean, isNoFill: Boolean) {
         if (wasLeaderboard) {
             // Remember across screen switches so 728x90 doesn't double-fail on every navigation
             preferStandardBannerOnly = true
-        } else if (isNoFill) {
-            // Avoid spamming Unity Ads with back-to-back NO_FILL requests across screens
-            bannerRetryAfterMs = System.currentTimeMillis() + BANNER_NO_FILL_COOLDOWN_MS
+        }
+        if (isNoFill) {
+            // Exponential backoff (60s -> 120s -> 240s -> 300s max) to avoid spamming Unity Ads on NO_FILL
+            val shift = bannerConsecutiveNoFills.coerceAtMost(3)
+            val delayMs = (BANNER_NO_FILL_BASE_COOLDOWN_MS shl shift).coerceAtMost(BANNER_NO_FILL_MAX_COOLDOWN_MS)
+            bannerConsecutiveNoFills = (bannerConsecutiveNoFills + 1).coerceAtMost(4)
+            bannerRetryAfterMs = System.currentTimeMillis() + delayMs
         }
     }
 
